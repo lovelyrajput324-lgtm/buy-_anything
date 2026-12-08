@@ -1,0 +1,75 @@
+from pyspark.sql.functions import*
+  dbutils.widgets.text("incremental flag","0")
+  incremental_flag=dbutils.widgets.get("incremental flag")
+incremental_flag
+  spark.conf.set("fs.azure.account.key.tatastorage12.dfs.core.windows.net","<YOUR_STORAGE_KEY>")
+  %sql
+SELECT * FROM parquet.`abfss://silver@tatastorage12.dfs.core.windows.net/silverdata`
+  %sql
+select distinct(OrderDate) as OrderDate from parquet.`abfss://silver@tatastorage12.dfs.core.windows.net/silverdata`
+  df_src = spark.sql("""
+   select distinct(OrderDate) as OrderDate from parquet.`abfss://silver@tatastorage12.dfs.core.windows.net/silverdata`
+""")
+df_src =df_src.withColumn('Year',year(df_src['OrderDate']))
+df_src =df_src.withColumn('Month',month(df_src['OrderDate']))
+df_src =df_src.withColumn('Day',day(df_src['OrderDate']))
+df_src.display()
+  df_src.printSchema()
+                     from delta.tables import DeltaTable
+
+path='abfss://gold@tatastorage12.dfs.core.windows.net/dim_date'
+
+if DeltaTable.isDeltaTable(spark,path):
+
+    df_sink =spark.sql(
+        """
+        select Dim_date_key OrderDate, Year, Month,Day from delta.`abfss://gold@tatastorage12.dfs.core.windows.net/dim_Date`
+        """
+
+    )
+else:
+     df_sink=spark.createDataFrame([],schema="Dim_Date_key int,OrderDate Date,Year int,Month int,Day int") 
+df_sink.show()
+                     df = df_src.join(
+    df_sink, df_src["OrderDate"] == df_sink["OrderDate"], "left"
+).select(
+    df_src["OrderDate"],
+    df_src["Year"],
+    df_src["Month"],
+    df_src["Day"],
+    df_sink["Dim_Date_key"],
+)
+
+display(df)
+                     df_old =df.filter(df['Dim_Date_key'].isNotNull())
+df_old.display()
+                     df_new =df.filter(df['Dim_Date_key'].isNull())
+df_new.display()
+                     if incremental_flag=='0':
+    max_value=1
+else:
+    max_value=df_old.agg(max(df_old['Dim_Date_key'])).collect()[0][0] 
+max_value     
+                     df=df.withColumn('Dim_Date_key',max_value +monotonically_increasing_id())
+df.display()
+                     df =df_old.union(df)
+df.display()
+    #ACID Transaction -atomicity consistency isolation durabililty
+
+from delta.tables import DeltaTable
+
+table_name ='gold.Dim_Date'
+path ='abfss://gold@tatastorage12.dfs.core.windows.net/Dim_Date'
+
+if DeltaTable.isDeltaTable(spark, path):
+    deltaTable = DeltaTable.forPath(spark, path)
+    deltaTable.alias('target').merge(df.alias('source'),'target.Dim_Date_key= source.Dim_Date_key').whenMatchedUpdateAll().whenNotMatchedInsertAll().execute()
+else:
+    df.write.format('delta').mode('overwrite').option('mergeSchema',"true").save(path)
+    print('The table is created')    
+df_clean.printSchema()
+df_clean.groupBy("Dim_Date_key").count().filter("count > 1").show()
+%sql
+select * from delta.`abfss://gold@tatastorage12.dfs.core.windows.net/Dim_Date`
+                     
+                 
