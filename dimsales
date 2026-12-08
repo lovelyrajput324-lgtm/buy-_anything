@@ -1,0 +1,75 @@
+from pyspark.sql.functions import*
+dbutils.widgets.text("incremental flag","0")
+incremental_flag=dbutils.widgets.get("incremental flag")
+incremental_flag
+spark.conf.set("fs.azure.account.key.tatastorage12.dfs.core.windows.net","<YOUR_STORAGE_KEY>")
+%sql
+SELECT * FROM parquet.`abfss://silver@tatastorage12.dfs.core.windows.net/silverdata`
+  %sql
+select distinct(Salesregion) as Salesregion from parquet.`abfss://silver@tatastorage12.dfs.core.windows.net/silverdata`
+  df_src = spark.sql("""
+   select distinct(Salesregion) as Salesregion from parquet.`abfss://silver@tatastorage12.dfs.core.windows.net/silverdata`
+""")
+
+df_src.display()
+                     df_src.printSchema()
+from delta.tables import DeltaTable
+
+path='abfss://gold@tatastorage12.dfs.core.windows.net/dim_region'
+
+if DeltaTable.isDeltaTable(spark,path):
+    df_sink =spark.sql(
+        """
+        select Dim_Region_key Salesregion, Year, Month,Day from delta.`abfss://gold@tatastorage12.dfs.core.windows.net/dim_Region`
+        """
+
+    )
+else:
+     df_sink=spark.createDataFrame([],schema="Dim_Region_key int,Salesregion string") 
+df_sink.show()
+df = df_src.join(
+    df_sink, df_src["Salesregion"] == df_sink["Salesregion"], "left"
+).select(
+    df_src["Salesregion"],
+    
+    df_sink["Dim_Region_key"],
+)
+
+display(df)
+df_old =df.filter(df['Dim_Region_key'].isNotNull())
+df_old.display()
+if incremental_flag=='0':
+    max_value=1
+else:
+    max_value=df_old.agg(max(df_old['Dim_Region_key'])).collect()[0][0] 
+max_value     
+
+df=df.withColumn('Dim_Region_key',max_value +monotonically_increasing_id())
+df.display()
+  df =df_old.union(df)
+df.display()
+   df.printSchema()
+table_name = 'gold.Dim_Region'
+path = 'abfss://gold@tatastorage12.dfs.core.windows.net/Dim_Region'
+
+if spark.catalog.tableExists(table_name):
+    deltaTable = DeltaTable.forPath(spark, path)
+    (
+        deltaTable.alias('target')
+        .merge(
+            df.alias('source'),
+            'target.Dim_Region_key = source.Dim_Region_key'
+        )
+        .whenMatchedUpdateAll()
+        .whenNotMatchedInsertAll()
+        .execute()
+    )
+    print('good')
+else:
+    df.write.format('delta').mode('overwrite').option('mergeSchema', 'true').save(path)
+    print('The table is created')    
+%sql
+select * from delta.`abfss://gold@tatastorage12.dfs.core.windows.net/Dim_Region`
+                     
+                     
+                     
