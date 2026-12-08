@@ -1,0 +1,47 @@
+from pyspark .sql.functions import*
+spark.conf.set("fs.azure.account.key.tatastorage12.dfs.core.windows.net","<YOUR_STORAGE_KEY>")
+df_customer = spark.sql("""
+    select * from delta.`abfss://gold@tatastorage12.dfs.core.windows.net/Dim_customer`
+""")
+display(df_customer)
+df_Product = spark.sql("""
+    select * from delta.`abfss://gold@tatastorage12.dfs.core.windows.net/Dim_Product`
+""")
+display(df_Product)
+df_Date = spark.sql("""
+    select * from delta.`abfss://gold@tatastorage12.dfs.core.windows.net/Dim_Date`
+""")
+display(df_Date)
+df_Region = spark.sql("""
+    select * from delta.`abfss://gold@tatastorage12.dfs.core.windows.net/Dim_Region`
+""")
+display(df_Region)
+silver_df = spark.sql("""
+    select * from parquet.`abfss://silver@tatastorage12.dfs.core.windows.net/silverdata`
+""")
+display(silver_df)
+df_product = spark.sql("""
+    select * from delta.`abfss://gold@tatastorage12.dfs.core.windows.net/Dim_Product`
+""")
+
+df_date = spark.sql("""
+    select * from delta.`abfss://gold@tatastorage12.dfs.core.windows.net/Dim_Date`
+""")
+
+df_region = spark.sql("""
+    select * from delta.`abfss://gold@tatastorage12.dfs.core.windows.net/Dim_Region`
+""")
+fact_df = (
+fact_df.printSchema()
+print("Total fact_df rows:", fact_df.count())
+fact_keys = ["Dim_Customer_Key", "Dim_Product_Key", "Dim_Date_Key", "Dim_Region_Key"]
+fact_df.groupBy(fact_keys).count().filter("count > 1").show(20, truncate=False)
+fact_df_clean = fact_df.dropDuplicates(fact_keys)
+from delta.tables import DeltaTable
+%sql
+SELECT COUNT(*) AS total_rows
+FROM delta.`abfss://gold@tatastorage12.dfs.core.windows.net/dim_factsales`;
+
+SELECT *
+FROM delta.`abfss://gold@tatastorage12.dfs.core.windows.net/dim_factsales`
+LIMIT 10;
