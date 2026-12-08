@@ -1,0 +1,93 @@
+from pyspark.sql.functions import*
+dbutils.widgets.text("incremental flag","0")
+incremental_flag=dbutils.widgets.get("incremental flag")
+incremental_flag
+spark.conf.set("fs.azure.account.key.tatastorage12.dfs.core.windows.net","<YOUR_STORAGE_KEY>")
+%sql
+SELECT * FROM parquet.`abfss://silver@tatastorage12.dfs.core.windows.net/silverdata`
+%sql
+select distinct(customerid) as customerid, customername, country from parquet.`abfss://silver@tatastorage12.dfs.core.windows.net/silverdata`
+df_src = spark.sql("""
+    SELECT DISTINCT CustomerID AS customerid, CustomerName, Country
+    FROM parquet.`abfss://silver@tatastorage12.dfs.core.windows.net/silverdata`
+""")
+df_src.display()
+                   from delta.tables import DeltaTable
+
+path='abfss://gold@tatastorage12.dfs.core.windows.net/dim_Customer'
+
+if DeltaTable.isDeltaTable(spark,path):
+    df_sink =spark.sql(
+        """
+        select Dim_customer_key,CustomerId,CustomerName,Country from delta.`abfss://gold@tatastorage12.dfs.core.windows.net/dim_Customer`
+        """
+
+    )
+    print('table exists')
+else:
+    df_sink= spark.sql(
+        """
+        select 1 as Dim_customer_key,CustomerID,CustomerName,Country from parquet.`abfss://silver@tatastorage12.dfs.core.windows.net/silverdata`
+        """
+    )
+
+   # df_sink=spark.createDataFrame([],schema="Dim_Customer_key int,CustomerID int,CustomerName string,Country string")
+df_sink.show()
+df=df_src.join(df_sink,df_src['CustomerId']==df_sink['CustomerId'],'left').select(df_src['CustomerId'],df_src['CustomerName'],df_src['Country'],df_sink['Dim_customer_key'])
+df.display()
+df_old =df.filter(df['Dim_customer_key'].isNotNull())
+df_old.display() 
+df_new =df.filter(df['Dim_customer_key'].isNull())
+df_new.display()
+ if incremental_flag=='0':
+    max_value=1
+else:
+    max_value=df_old.agg(max(df_old['Dim_Customer_key'])).collect()[0][0] 
+max_value   
+
+                   df=df.withColumn('Dim_Customer_key',max_value +monotonically_increasing_id())
+df.display()
+                   df =df_old.union(df)
+df.display()
+from pyspark.sql import functions as F
+from pyspark.sql.window import Window
+
+# Agar silver/source mein ek hi CustomerID ki multiple rows hain, toh pehle deduplicate karein
+df_dedup = df.dropDuplicates(["CustomerID"])  # ya CustomerId — apne exact column name ke mutabik
+
+# Existing max key nikaalein agar table pehle se hai, warna 0
+max_key = 0
+if DeltaTable.isDeltaTable(spark, path):
+    existing_max = spark.read.format("delta").load(path).agg(F.max("Dim_customer_key")).collect()[0][0]
+    max_key = existing_max if existing_max is not None else 0
+
+# Har unique customer row ko 1, 2, 3... (ya max_key + 1, + 2...) assign karein
+w = Window.orderBy("CustomerID")
+df_final = df_dedup.withColumn("Dim_customer_key", F.row_number().over(w) + F.lit(max_key))
+ from delta.tables import DeltaTable
+
+table_name = 'gold.Dim_customer'
+path = 'abfss://gold@tatastorage12.dfs.core.windows.net/Dim_cusomer'
+
+if DeltaTable.isDeltaTable(spark, path):
+    deltaTable = DeltaTable.forPath(spark, path)
+    (
+        deltaTable.alias('target')
+        .merge(
+            df_final.alias('source'),
+            'target.Dim_customer_key = source.Dim_customer_key'
+        )
+        .whenMatchedUpdateAll()
+        .whenNotMatchedInsertAll()
+        .execute()
+    )
+    print('Table merged successfully')
+else:
+    df_final.write.format('delta').mode('overwrite').option('mergeSchema', 'true').save(path)
+    print('The table is created') 
+   df.groupBy("Dim_customer_key").count().filter("count > 1").show()
+    %sql
+select * from delta.`abfss://gold@tatastorage12.dfs.core.windows.net/Dim_cusomer`
+
+                   
+                   
