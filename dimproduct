@@ -1,0 +1,74 @@
+from pyspark.sql.functions import*
+  dbutils.widgets.text("incremental flag","0")
+  incremental_flag=dbutils.widgets.get("incremental flag")
+incremental_flag
+  spark.conf.set("fs.azure.account.key.tatastorage12.dfs.core.windows.net",<YOUR_STORAGE_KEY>")
+  %sql
+SELECT * FROM parquet.`abfss://silver@tatastorage12.dfs.core.windows.net/silverdata`
+  %sql
+select distinct(ProductId) as ProductId, ProductCategory, ProductName,UnitPrice from parquet.`abfss://silver@tatastorage12.dfs.core.windows.net/silverdata`
+  df_src = spark.sql("""
+   select distinct(ProductId) as ProductId, ProductCategory, ProductName,UnitPrice from parquet.`abfss://silver@tatastorage12.dfs.core.windows.net/silverdata`
+""")
+df_src.display()
+                     from delta.tables import DeltaTable
+
+path='abfss://gold@tatastorage12.dfs.core.windows.net/dim_product'
+
+if DeltaTable.isDeltaTable(spark,path):
+    df_sink =spark.sql(
+        """
+        select Dim_Product_keyProductId, ProductCategory, ProductName,UnitPrice from delta.`abfss://gold@tatastorage12.dfs.core.windows.net/dim_Product`
+        """
+
+    )
+else:
+    df_sink= spark.sql(
+        """
+        select 1 as Dim_Product_key,ProductId, ProductCategory, ProductName,UnitPrice from parquet.`abfss://silver@tatastorage12.dfs.core.windows.net/silverdata`
+        """
+    )
+
+    #df_sink=spark.createDataFrame([],schema="Dim_Customer_key int,CustomerID int,CustomerName string,Country string")
+df_sink.show()
+                     df = df_src.join(
+    df_sink, df_src["ProductId"] == df_sink["ProductId"], "left"
+).select(
+    df_src["ProductId"],
+    df_src["ProductName"],
+    df_src["ProductCategory"],
+    df_src["UnitPrice"],
+    df_sink["Dim_Product_key"],
+)
+
+display(df)
+                     df_old =df.filter(df['Dim_Product_key'].isNotNull())
+df_old.display()
+                     df_new =df.filter(df['Dim_Product_key'].isNull())
+df_new.display()
+
+                     if incremental_flag=='0':
+    max_value=1
+else:
+    max_value=df_old.agg(max(df_old['Dim_Product_key'])).collect()[0][0] 
+max_value     
+                     df=df.withColumn('Dim_Product_key',max_value +monotonically_increasing_id())
+df.display()
+                     df =df_old.union(df)
+df.display()
+                     #ACID Transaction -atomicity consistency isolation durabililty
+
+from delta.tables import DeltaTable
+
+table_name ='gold.Dim_Product'
+path ='abfss://gold@tatastorage12.dfs.core.windows.net/Dim_Product'
+
+if DeltaTable.isDeltaTable(spark, path):
+    deltaTable = DeltaTable.forPath(spark, path)
+    deltaTable.alias('target').merge(df.dropDuplicates(['Dim_Product_key']).alias('source'),'target.Dim_Product_key= source.Dim_Product_key').whenMatchedUpdateAll().whenNotMatchedInsertAll().execute()
+else:
+    df.write.format('delta').mode('overwrite').option('mergeSchema',"true").save(path)
+    print('The table is created')    
+
+%sql
+select * from delta.`abfss://gold@tatastorage12.dfs.core.windows.net/Dim_Product`
